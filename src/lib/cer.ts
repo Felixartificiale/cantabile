@@ -3,7 +3,8 @@ export type DistributionMethod =
   | "equal"
   | "energy"
   | "custom"
-  | "split_60_40";
+  | "split_60_40"
+  | "split_60_40_energy";
 
 export type Member = {
   id: string;
@@ -58,7 +59,8 @@ export const METHOD_LABELS: Record<DistributionMethod, string> = {
   equal: "Quote uguali",
   energy: "Energia condivisa",
   custom: "Quote personalizzate",
-  split_60_40: "60 e 40",
+  split_60_40: "60 e 40 (quote uguali)",
+  split_60_40_energy: "60 e 40 (a kWh)",
 };
 
 export const ROLE_LABELS: Record<MemberRole, string> = {
@@ -182,16 +184,27 @@ export function calculatePreview<
   let producerPoolCents = 0;
   let consumerPoolCents = 0;
 
-  if (method === "split_60_40") {
+  if (method === "split_60_40" || method === "split_60_40_energy") {
+    const byEnergy = method === "split_60_40_energy";
     producerPoolCents = Math.round((netCents * 60) / 100);
     consumerPoolCents = netCents - producerPoolCents;
+
+    const rawProducerWeights = producerIndexes.map((idx) =>
+      byEnergy ? Math.max(0, recipients[idx].energyKwh) : 1,
+    );
+    const rawConsumerWeights = consumerIndexes.map((idx) =>
+      byEnergy ? Math.max(0, recipients[idx].energyKwh) : 1,
+    );
+    const prodSum = rawProducerWeights.reduce((a, b) => a + b, 0);
+    const consSum = rawConsumerWeights.reduce((a, b) => a + b, 0);
+
     const producerAmounts = splitAmount(
       producerPoolCents,
-      producerIndexes.map(() => 1),
+      prodSum > 0 ? rawProducerWeights : producerIndexes.map(() => 1),
     );
     const consumerAmounts = splitAmount(
       consumerPoolCents,
-      consumerIndexes.map(() => 1),
+      consSum > 0 ? rawConsumerWeights : consumerIndexes.map(() => 1),
     );
 
     amountCents = recipients.map(() => 0);
@@ -201,7 +214,7 @@ export function calculatePreview<
     consumerIndexes.forEach((recipientIndex, shareIndex) => {
       amountCents[recipientIndex] += consumerAmounts[shareIndex];
     });
-    weights = recipients.map(() => 1);
+    weights = recipients.map((r) => (byEnergy ? Math.max(0, r.energyKwh) : 1));
   } else {
     weights = recipients.map((recipient) => {
       if (method === "equal") return 1;
@@ -228,7 +241,7 @@ export function calculatePreview<
       ...recipient,
       weight: weights[index],
       percentage:
-        method === "split_60_40"
+        method === "split_60_40" || method === "split_60_40_energy"
           ? netCents > 0
             ? (amountCents[index] / netCents) * 100
             : 0
